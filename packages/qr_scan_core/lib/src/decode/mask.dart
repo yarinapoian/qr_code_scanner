@@ -32,7 +32,8 @@ abstract final class DataMask {
     final n = symbol.height;
     for (var y = 0; y < n; y++) {
       for (var x = 0; x < n; x++) {
-        if (!function.get(x, y) && isMasked(pattern, y, x)) out.flip(x, y);
+        if (function.isFunction(x, y)) continue;
+        if (isMasked(pattern, y, x)) out.flip(x, y);
       }
     }
     return out;

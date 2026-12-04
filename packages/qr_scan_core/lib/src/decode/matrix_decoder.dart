@@ -11,17 +11,27 @@ import 'mask.dart';
 import 'reed_solomon.dart';
 import 'version_info.dart';
 
+/// Decodes a sampled module matrix (one cell per module, dark = true).
 abstract final class QrMatrixDecoder {
+  /// Decodes [matrix]; with [tryMirrored] it also tries the transposed
+  /// matrix. When both orientations fail, the normal orientation's failure is
+  /// returned, unless the mirrored attempt got past Reed–Solomon.
   static DecodeResult decode(BitMatrix matrix, {bool tryMirrored = true}) {
     final normal = _decodeOriented(matrix, mirrored: false);
     if (normal is DecodeSuccess || !tryMirrored) return normal;
 
     final mirrored = _decodeOriented(matrix.transposed(), mirrored: true);
-    if (mirrored is DecodeSuccess) return mirrored;
+    switch (mirrored) {
+      case DecodeSuccess():
+        return mirrored;
+      case DecodeFailure(:final failure):
+        if (_passedErrorCorrection(failure)) return mirrored;
+        return normal;
+    }
+  }
 
-    final a = (normal as DecodeFailure).failure;
-    final b = (mirrored as DecodeFailure).failure;
-    return DecodeFailure(moreInformative(a, b));
+  static bool _passedErrorCorrection(ScanFailure f) {
+    return f is MalformedData || f is UnsupportedMode;
   }
 
   static DecodeResult _decodeOriented(BitMatrix m, {required bool mirrored}) {
@@ -37,14 +47,8 @@ abstract final class QrMatrixDecoder {
     if (format == null) return const DecodeFailure(FormatInfoUnreadable());
 
     final version = sized;
-    if (sized.hasVersionInfo) {
-      final decoded = VersionInfoCodec.decode(VersionInfoCodec.read(m));
-      if (decoded != null && decoded != sized.number) {
-        return DecodeFailure(
-          VersionMismatch(fromVersionInfo: decoded, fromSize: sized.number),
-        );
-      }
-    }
+    final mismatch = _versionMismatch(m, sized);
+    if (mismatch != null) return DecodeFailure(mismatch);
 
     final unmasked = DataMask.unmask(m, version, format.mask);
     final raw = CodewordPlacement.read(unmasked, version);
@@ -61,19 +65,47 @@ abstract final class QrMatrixDecoder {
     }
 
     final parsed = BitstreamParser.parse(data.toBytes(), version);
-    final failure = parsed.failure;
-    if (failure != null) return DecodeFailure(failure);
-    final msg = parsed.message!;
-    return DecodeSuccess(
-      QrCode(
-        text: msg.text,
-        bytes: msg.bytes,
-        version: version.number,
-        ecLevel: format.ecLevel,
-        mask: format.mask,
-        correctedErrors: corrected,
-        mirrored: mirrored,
-      ),
+    switch (parsed) {
+      case ParseFailure(:final failure):
+        return DecodeFailure(failure);
+      case ParseSuccess(:final message):
+        return DecodeSuccess(
+          _code(message, version, format, corrected, mirrored),
+        );
+    }
+  }
+
+  static VersionMismatch? _versionMismatch(BitMatrix m, Version sized) {
+    if (!sized.hasVersionInfo) return null;
+
+    final reading = VersionInfoCodec.decode(VersionInfoCodec.read(m));
+    switch (reading) {
+      case VersionInfoUnreadable():
+        return null;
+      case VersionInfoRead(:final version):
+        if (version == sized.number) return null;
+        return VersionMismatch(
+          versionFromInfo: version,
+          versionFromSize: sized.number,
+        );
+    }
+  }
+
+  static QrCode _code(
+    Message msg,
+    Version version,
+    FormatInfo format,
+    int corrected,
+    bool mirrored,
+  ) {
+    return QrCode(
+      text: msg.text,
+      bytes: msg.bytes,
+      version: version.number,
+      ecLevel: format.ecLevel,
+      mask: format.mask,
+      correctedErrors: corrected,
+      mirrored: mirrored,
     );
   }
 }

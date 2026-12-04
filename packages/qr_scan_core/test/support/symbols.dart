@@ -9,7 +9,18 @@ import 'package:qr_scan_core/src/decode/codeword_placement.dart';
 
 import 'oracle_qr.dart';
 
-EcLevel ecOf(OracleEc ec) => EcLevel.values[ec.index];
+EcLevel ecOf(OracleEc ec) {
+  switch (ec) {
+    case OracleEc.l:
+      return EcLevel.L;
+    case OracleEc.m:
+      return EcLevel.M;
+    case OracleEc.q:
+      return EcLevel.Q;
+    case OracleEc.h:
+      return EcLevel.H;
+  }
+}
 
 BitMatrix matrixOf(OracleSymbol s) => BitMatrix.fromRows(s.rows);
 

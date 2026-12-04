@@ -1,6 +1,20 @@
 import 'dart:typed_data';
 
+/// An 8-bit grey-scale image, rows top to bottom, `width` bytes per row.
 class LuminanceImage {
+  /// ITU-R BT.601 luma weights used by [LuminanceImage.fromRgba].
+  static const int redWeightPerMille = 299;
+
+  static const int greenWeightPerMille = 587;
+
+  static const int blueWeightPerMille = 114;
+
+  /// Transparent pixels are composed over white.
+  static const int transparentBackground = 255;
+
+  /// Wraps [bytes] without copying: the caller must not change them while
+  /// the image is in use. Throws [ArgumentError] for a negative size or when
+  /// `bytes.length != width * height`.
   LuminanceImage(this.width, this.height, this.bytes) {
     if (width < 0 || height < 0) {
       throw ArgumentError('negative size ${width}x$height');
@@ -13,6 +27,9 @@ class LuminanceImage {
     }
   }
 
+  /// The Y plane of a YUV420 camera frame. A dense plane is wrapped without
+  /// copying, like the main constructor; a plane with padded rows
+  /// (`rowStride > width`) or extra bytes is copied row by row.
   factory LuminanceImage.fromYPlane(
     int width,
     int height,
@@ -34,6 +51,8 @@ class LuminanceImage {
     return LuminanceImage(width, height, out);
   }
 
+  /// Converts RGBA bytes to luma (BT.601 weights, transparency over white).
+  /// Always copies.
   factory LuminanceImage.fromRgba(int width, int height, Uint8List rgba) {
     if (width < 0 || height < 0) {
       throw ArgumentError('negative size ${width}x$height');
@@ -50,8 +69,12 @@ class LuminanceImage {
       final g = rgba[i * 4 + 1];
       final b = rgba[i * 4 + 2];
       final a = rgba[i * 4 + 3];
-      final y = (299 * r + 587 * g + 114 * b + 500) ~/ 1000;
-      out[i] = (y * a + 255 * (255 - a) + 127) ~/ 255;
+      final luma =
+          redWeightPerMille * r +
+          greenWeightPerMille * g +
+          blueWeightPerMille * b;
+      final y = (luma + 500) ~/ 1000;
+      out[i] = (y * a + transparentBackground * (255 - a) + 127) ~/ 255;
     }
     return LuminanceImage(width, height, out);
   }
@@ -62,6 +85,12 @@ class LuminanceImage {
 
   final Uint8List bytes;
 
+  /// The pixels of row [y], as a view without copying.
+  Uint8List row(int y) {
+    return Uint8List.sublistView(bytes, y * width, (y + 1) * width);
+  }
+
+  /// The pixel at column [x], row [y]; throws [RangeError] outside the image.
   int get(int x, int y) {
     if (x < 0 || y < 0 || x >= width || y >= height) {
       throw RangeError('($x, $y) outside ${width}x$height');
@@ -69,6 +98,7 @@ class LuminanceImage {
     return bytes[y * width + x];
   }
 
+  /// A copy with every value v replaced by 255 − v.
   LuminanceImage inverted() {
     final out = Uint8List(bytes.length);
     for (var i = 0; i < bytes.length; i++) {
@@ -77,6 +107,7 @@ class LuminanceImage {
     return LuminanceImage(width, height, out);
   }
 
+  /// A copy mirrored left to right.
   LuminanceImage mirrored() {
     final out = Uint8List(bytes.length);
     for (var y = 0; y < height; y++) {
@@ -88,6 +119,8 @@ class LuminanceImage {
     return LuminanceImage(width, height, out);
   }
 
+  /// A copy shrunk by [factor] ≥ 1: each output pixel is the rounded mean of
+  /// a factor × factor block. Returns this image for factor 1.
   LuminanceImage downscaled(int factor) {
     if (factor < 1) throw ArgumentError('factor must be ≥ 1');
     if (factor == 1) return this;
@@ -111,6 +144,7 @@ class LuminanceImage {
     return LuminanceImage(w, h, out);
   }
 
+  /// Counts of each value 0–255.
   List<int> histogram() {
     final h = List<int>.filled(256, 0);
     for (final v in bytes) {

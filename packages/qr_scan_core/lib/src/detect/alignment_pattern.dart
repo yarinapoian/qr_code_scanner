@@ -89,7 +89,7 @@ class AlignmentPatternFinder {
     final total = counts[0] + counts[1] + counts[2];
     final cx = end - counts[2] - counts[1] / 2.0;
     final cy = _crossCheckVertical(y, cx.floor(), 2 * counts[1], total);
-    if (cy.isNaN) return null;
+    if (cy == null) return null;
     if (!verifyRings(cx, cy)) return null;
 
     final size = total / 3.0;
@@ -106,14 +106,14 @@ class AlignmentPatternFinder {
     return null;
   }
 
-  double _crossCheckVertical(
+  double? _crossCheckVertical(
     int startY,
     int cx,
     int maxCount,
     int originalTotal,
   ) {
     final h = image.height;
-    if (cx < 0 || cx >= image.width) return double.nan;
+    if (cx < 0 || cx >= image.width) return null;
     final c = List<int>.filled(3, 0);
 
     var i = startY;
@@ -121,30 +121,30 @@ class AlignmentPatternFinder {
       c[1]++;
       i--;
     }
-    if (i < 0 || c[1] > maxCount) return double.nan;
+    if (i < 0 || c[1] > maxCount) return null;
     while (i >= 0 && !image.get(cx, i) && c[0] <= maxCount) {
       c[0]++;
       i--;
     }
-    if (c[0] > maxCount) return double.nan;
+    if (c[0] > maxCount) return null;
 
     i = startY + 1;
     while (i < h && image.get(cx, i) && c[1] <= maxCount) {
       c[1]++;
       i++;
     }
-    if (i == h || c[1] > maxCount) return double.nan;
+    if (i == h || c[1] > maxCount) return null;
     while (i < h && !image.get(cx, i) && c[2] <= maxCount) {
       c[2]++;
       i++;
     }
-    if (c[2] > maxCount) return double.nan;
+    if (c[2] > maxCount) return null;
 
     final total = c[0] + c[1] + c[2];
     if (5 * (total - originalTotal).abs() >= 2 * originalTotal) {
-      return double.nan;
+      return null;
     }
-    if (!_crossOk(c)) return double.nan;
+    if (!_crossOk(c)) return null;
     return i - c[2] - c[1] / 2.0;
   }
 
@@ -153,7 +153,7 @@ class AlignmentPatternFinder {
     final y = cy.floor();
     if (!image.contains(x, y) || !image.get(x, y)) return false;
     for (final d in _ringDirections) {
-      if (!_ringOk(x, y, d[0], d[1])) return false;
+      if (!_ringOk(x, y, d.dx, d.dy)) return false;
     }
     return true;
   }
@@ -183,15 +183,23 @@ class AlignmentPatternFinder {
   }
 }
 
-const List<List<int>> _ringDirections = [
-  [1, 0],
-  [-1, 0],
-  [0, 1],
-  [0, -1],
-  [1, 1],
-  [-1, -1],
-  [1, -1],
-  [-1, 1],
+class _Direction {
+  const _Direction(this.dx, this.dy);
+
+  final int dx;
+
+  final int dy;
+}
+
+const List<_Direction> _ringDirections = [
+  _Direction(1, 0),
+  _Direction(-1, 0),
+  _Direction(0, 1),
+  _Direction(0, -1),
+  _Direction(1, 1),
+  _Direction(-1, -1),
+  _Direction(1, -1),
+  _Direction(-1, 1),
 ];
 
 class _Candidate {

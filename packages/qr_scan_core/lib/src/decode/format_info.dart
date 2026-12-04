@@ -14,16 +14,6 @@ class FormatInfo {
   int get dataBits => (ecLevel.formatBits << 3) | mask;
 
   @override
-  bool operator ==(Object other) {
-    return other is FormatInfo &&
-        other.ecLevel == ecLevel &&
-        other.mask == mask;
-  }
-
-  @override
-  int get hashCode => Object.hash(ecLevel, mask);
-
-  @override
   String toString() => 'FormatInfo(${ecLevel.name}, mask $mask)';
 }
 

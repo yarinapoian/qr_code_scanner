@@ -19,10 +19,10 @@ class OtsuBinarizer implements Binarizer {
     if (t == null) return out;
 
     final w = image.width;
-    final bytes = image.bytes;
     for (var y = 0; y < image.height; y++) {
+      final row = image.row(y);
       for (var x = 0; x < w; x++) {
-        if (bytes[y * w + x] <= t) out.set(x, y);
+        if (row[x] <= t) out.set(x, y);
       }
     }
     return out;
@@ -155,10 +155,10 @@ class LocalBlockBinarizer implements Binarizer {
     int threshold,
     BitMatrix out,
   ) {
-    final w = image.width;
     for (var y = top; y < top + blockSize; y++) {
+      final row = image.row(y);
       for (var x = left; x < left + blockSize; x++) {
-        if (image.bytes[y * w + x] <= threshold) out.set(x, y);
+        if (row[x] <= threshold) out.set(x, y);
       }
     }
   }
@@ -181,8 +181,9 @@ class _BlockStats {
     var min = 255;
     var max = 0;
     for (var y = top; y < top + size; y++) {
+      final row = image.row(y);
       for (var x = left; x < left + size; x++) {
-        final v = image.bytes[y * w + x];
+        final v = row[x];
         sum += v;
         if (v < min) min = v;
         if (v > max) max = v;

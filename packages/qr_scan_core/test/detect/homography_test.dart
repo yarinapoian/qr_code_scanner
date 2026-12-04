@@ -35,4 +35,14 @@ void main() {
       }
     }
   });
+
+  test('guard: the 8×8 system needs exactly four pairs', () {
+    expect(
+      () => PerspectiveTransform.fromPoints(
+        const [Point(0, 0)],
+        const [Point(0, 0)],
+      ),
+      throwsArgumentError,
+    );
+  });
 }

@@ -58,4 +58,8 @@ void main() {
       }
     }
   });
+
+  test('guard: format data is 5 bits', () {
+    expect(() => FormatInfoCodec.encode(32), throwsRangeError);
+  });
 }

@@ -1,12 +1,15 @@
 import '../common/bit_matrix.dart';
 import '../common/geometry.dart';
+import '../common/version.dart';
 
 class TimingPatternReader {
   const TimingPatternReader(this.image);
 
   final BitMatrix image;
 
-  static const List<double> offsets = [3.0, 2.75, 3.25, 2.5, 3.5];
+  static const List<double> offsetsModules = [3.0, 2.75, 3.25, 2.5, 3.5];
+
+  static const int finderModulesOutsideTiming = 15;
 
   int? read(Point from, Point to, Point side, double moduleSize) {
     final along = to - from;
@@ -20,7 +23,7 @@ class TimingPatternReader {
     final normal = perp * (1 / perp.length);
 
     final votes = <int, int>{};
-    for (final offset in offsets) {
+    for (final offset in offsetsModules) {
       final shift = normal * (offset * moduleSize);
       final d = _count(from + shift, to + shift, moduleSize);
       if (d != null) votes[d] = (votes[d] ?? 0) + 1;
@@ -60,8 +63,8 @@ class TimingPatternReader {
     }
 
     final darkInner = (inner.length - 1) ~/ 2;
-    final dim = 2 * darkInner + 15;
-    if (dim < 21 || dim > 177) return null;
+    final dim = 2 * darkInner + finderModulesOutsideTiming;
+    if (!Version.isValidSize(dim)) return null;
     return dim;
   }
 

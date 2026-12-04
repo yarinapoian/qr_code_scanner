@@ -2,8 +2,9 @@ import 'dart:math' as math;
 
 import 'finder_pattern.dart';
 
+/// Three finder patterns that may form one symbol. Lower [cost] is better.
 class FinderTriplet {
-  const FinderTriplet(this.topLeft, this.topRight, this.bottomLeft, this.score);
+  const FinderTriplet(this.topLeft, this.topRight, this.bottomLeft, this.cost);
 
   final FinderPattern topLeft;
 
@@ -11,7 +12,7 @@ class FinderTriplet {
 
   final FinderPattern bottomLeft;
 
-  final double score;
+  final double cost;
 
   List<FinderPattern> get patterns => [topLeft, topRight, bottomLeft];
 
@@ -31,14 +32,13 @@ abstract final class FinderSelector {
 
   static const double maxModuleRatio = 1.8;
 
-  static const double minSpan = 9;
+  static const double minSpanModules = 9;
 
-  static const double maxSpan = 185;
+  static const double maxSpanModules = 185;
 
   static List<FinderTriplet> triplets(
     List<FinderPattern> candidates, {
     int maxCandidates = 16,
-    int maxTriplets = 32,
   }) {
     final c = candidates.take(maxCandidates).toList();
     final out = <FinderTriplet>[];
@@ -50,8 +50,8 @@ abstract final class FinderSelector {
         }
       }
     }
-    out.sort((a, b) => a.score.compareTo(b.score));
-    return out.take(maxTriplets).toList();
+    out.sort((a, b) => a.cost.compareTo(b.cost));
+    return out;
   }
 
   static FinderTriplet? evaluate(
@@ -96,12 +96,12 @@ abstract final class FinderSelector {
     if (cosine.abs() > maxCosine) return null;
     final meanSize = (a.moduleSize + b.moduleSize + c.moduleSize) / 3;
     final span = (l1 + l2) / 2 / meanSize;
-    if (span < minSpan || span > maxSpan) return null;
+    if (span < minSpanModules || span > maxSpanModules) return null;
 
     final clockwise = v1.cross(v2) > 0;
     final tr = clockwise ? p : q;
     final bl = clockwise ? q : p;
-    final score = imbalance + cosine.abs() + (maxSize - minSize) / maxSize;
-    return FinderTriplet(tl, tr, bl, score);
+    final cost = imbalance + cosine.abs() + (maxSize - minSize) / maxSize;
+    return FinderTriplet(tl, tr, bl, cost);
   }
 }

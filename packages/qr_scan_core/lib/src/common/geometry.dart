@@ -1,5 +1,7 @@
 import 'dart:math' as math;
 
+/// A position in pixels of a photo, or in module coordinates of a symbol
+/// (see `ModuleGeometry`). The type does not say which: names do.
 class Point {
   const Point(this.x, this.y);
 
@@ -37,6 +39,7 @@ class Point {
   String toString() => '(${x.toStringAsFixed(1)}, ${y.toStringAsFixed(1)})';
 }
 
+/// Four corners in the order top-left, top-right, bottom-right, bottom-left.
 class Quad {
   const Quad(this.topLeft, this.topRight, this.bottomRight, this.bottomLeft);
 
@@ -56,6 +59,7 @@ class Quad {
     return Point(x, y);
   }
 
+  /// True when [p] lies inside the (convex) quadrilateral or on its edge.
   bool contains(Point p) {
     final pts = points;
     var sign = 0;

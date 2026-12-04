@@ -32,12 +32,18 @@ void main() {
           minVersion: minVersion,
         );
         final r = QrMatrixDecoder.decode(matrixOf(s));
-        expect(r, isA<DecodeSuccess>(), reason: 'v${s.version} "$text"');
-        final code = (r as DecodeSuccess).code;
-        expect(code.text, text);
-        expect(code.version, s.version);
-        expect(code.mask, mask);
-        expect(code.ecLevel, ecOf(OracleEc.values[ec]));
+        expect(
+          r,
+          isA<DecodeSuccess>()
+              .having((r) => r.code.text, 'text', text)
+              .having((r) => r.code.version, 'version', s.version)
+              .having((r) => r.code.mask, 'mask', mask)
+              .having(
+                (r) => r.code.ecLevel,
+                'ecLevel',
+                ecOf(OracleEc.values[ec]),
+              ),
+        );
       },
       seed: seed,
       maxExamples: 150,
@@ -69,12 +75,15 @@ void main() {
         final m = matrixOf(s);
         corruptEveryBlock(m, version, level, perBlock, rnd);
         final r = QrMatrixDecoder.decode(m);
-        expect(r, isA<DecodeSuccess>());
-        final code = (r as DecodeSuccess).code;
-        expect(code.text, text);
         expect(
-          code.correctedErrors,
-          perBlock * version.ecBlocksFor(level).blockCount,
+          r,
+          isA<DecodeSuccess>()
+              .having((r) => r.code.text, 'text', text)
+              .having(
+                (r) => r.code.correctedErrors,
+                'correctedErrors',
+                perBlock * version.ecBlocksFor(level).blockCount,
+              ),
         );
       },
       seed: seed + 1,
@@ -109,7 +118,18 @@ void main() {
         );
         trials++;
         final r = QrMatrixDecoder.decode(m, tryMirrored: false);
-        if (r is DecodeSuccess) miscorrections++;
+        switch (r) {
+          case DecodeSuccess():
+            miscorrections++;
+          case DecodeFailure(:final failure):
+            final passedRs =
+                failure is MalformedData || failure is UnsupportedMode;
+            expect(
+              failure is TooManyErrors || passedRs,
+              isTrue,
+              reason: '$failure',
+            );
+        }
       },
       seed: seed + 2,
       maxExamples: 120,

@@ -1,5 +1,6 @@
 import '../common/geometry.dart';
 
+/// A homography from module coordinates (see `ModuleGeometry`) to pixels.
 class PerspectiveTransform {
   const PerspectiveTransform(
     this.a,
@@ -14,7 +15,14 @@ class PerspectiveTransform {
 
   final double a, b, c, d, e, f, g, h;
 
-  static PerspectiveTransform? fromPoints(List<Point> from, List<Point> to) {
+  /// The exact transform through four pairs; null when the system is singular
+  /// or the quadrilateral folds over.
+  static PerspectiveTransform? fromPoints(
+    List<Point> modulePoints,
+    List<Point> pixelPoints,
+  ) {
+    final from = modulePoints;
+    final to = pixelPoints;
     if (from.length != 4 || to.length != 4) {
       throw ArgumentError('need exactly 4 point pairs');
     }

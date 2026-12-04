@@ -1,11 +1,22 @@
 import '../common/bit_matrix.dart';
+import '../common/module_geometry.dart';
 import '../common/version.dart';
 
-abstract final class FunctionPatterns {
-  static final Map<int, BitMatrix> _cache = {};
+/// Read-only view of the function-pattern modules of one version.
+extension type const FunctionPatternMap._(BitMatrix _cells) {
+  bool isFunction(int x, int y) => _cells.get(x, y);
 
-  static BitMatrix forVersion(Version version) {
-    return _cache.putIfAbsent(version.number, () => _build(version));
+  int get functionModuleCount => _cells.popCount;
+}
+
+abstract final class FunctionPatterns {
+  static final Map<int, FunctionPatternMap> _cache = {};
+
+  static FunctionPatternMap forVersion(Version version) {
+    return _cache.putIfAbsent(
+      version.number,
+      () => FunctionPatternMap._(_build(version)),
+    );
   }
 
   static BitMatrix _build(Version version) {
@@ -17,14 +28,10 @@ abstract final class FunctionPatterns {
     m.setRegion(0, n - 8, 9, 8);
 
     final c = version.alignmentCenters;
-    final last = c.length - 1;
     for (var i = 0; i < c.length; i++) {
       for (var j = 0; j < c.length; j++) {
-        final overlapsFinder =
-            (i == 0 && j == 0) ||
-            (i == 0 && j == last) ||
-            (i == last && j == 0);
-        if (!overlapsFinder) m.setRegion(c[j] - 2, c[i] - 2, 5, 5);
+        if (ModuleGeometry.alignmentOverlapsFinder(i, j, c.length)) continue;
+        m.setRegion(c[j] - 2, c[i] - 2, 5, 5);
       }
     }
 
@@ -40,6 +47,6 @@ abstract final class FunctionPatterns {
 
   static int dataModuleCount(Version version) {
     final n = version.size;
-    return n * n - forVersion(version).popCount;
+    return n * n - forVersion(version).functionModuleCount;
   }
 }

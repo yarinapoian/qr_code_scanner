@@ -1,38 +1,44 @@
 import 'dart:math' as math;
 import 'dart:typed_data';
 
-abstract final class GF256 {
+abstract final class Gf256 {
   static const int primitive = 0x11D;
 
   static const int size = 256;
+
+  static const int multiplicativeOrder = size - 1;
+
+  static const int maxElement = size - 1;
 
   static final Uint8List _exp = _buildExp();
   static final Uint8List _log = _buildLog();
 
   static Uint8List _buildExp() {
-    final t = Uint8List(512);
+    final t = Uint8List(2 * size);
     var x = 1;
-    for (var i = 0; i < 255; i++) {
+    for (var i = 0; i < multiplicativeOrder; i++) {
       t[i] = x;
       x <<= 1;
-      if (x >= 256) x ^= primitive;
+      if (x >= size) x ^= primitive;
     }
-    for (var i = 255; i < 512; i++) {
-      t[i] = t[i - 255];
+    for (var i = multiplicativeOrder; i < t.length; i++) {
+      t[i] = t[i - multiplicativeOrder];
     }
     return t;
   }
 
   static Uint8List _buildLog() {
-    final t = Uint8List(256);
-    for (var i = 0; i < 255; i++) {
+    final t = Uint8List(size);
+    for (var i = 0; i < multiplicativeOrder; i++) {
       t[_exp[i]] = i;
     }
     return t;
   }
 
   static void _checkElement(int a) {
-    if (a < 0 || a > 255) throw RangeError.range(a, 0, 255, 'element');
+    if (a < 0 || a > maxElement) {
+      throw RangeError.range(a, 0, maxElement, 'element');
+    }
   }
 
   static int add(int a, int b) {
@@ -53,12 +59,12 @@ abstract final class GF256 {
     _checkElement(b);
     if (b == 0) throw ArgumentError('division by zero in GF(256)');
     if (a == 0) return 0;
-    return _exp[_log[a] + 255 - _log[b]];
+    return _exp[_log[a] + multiplicativeOrder - _log[b]];
   }
 
   static int inv(int a) => div(1, a);
 
-  static int expAlpha(int e) => _exp[e % 255];
+  static int expAlpha(int e) => _exp[e % multiplicativeOrder];
 }
 
 class GfPoly {
@@ -68,8 +74,6 @@ class GfPoly {
     return GfPoly(highToLow.reversed.toList());
   }
 
-  static final GfPoly zero = GfPoly(const []);
-
   final List<int> coefficients;
 
   static List<int> _trim(List<int> c) {
@@ -78,7 +82,7 @@ class GfPoly {
       n--;
     }
     for (var i = 0; i < n; i++) {
-      GF256._checkElement(c[i]);
+      Gf256._checkElement(c[i]);
     }
     return List.unmodifiable(c.sublist(0, n));
   }
@@ -90,19 +94,19 @@ class GfPoly {
   int evaluateAt(int x) {
     var r = 0;
     for (var i = coefficients.length - 1; i >= 0; i--) {
-      r = GF256.mul(r, x) ^ coefficients[i];
+      r = Gf256.mul(r, x) ^ coefficients[i];
     }
     return r;
   }
 
   GfPoly operator *(GfPoly other) {
-    if (isZero || other.isZero) return zero;
+    assert(!isZero && !other.isZero);
     final r = List<int>.filled(degree + other.degree + 1, 0);
     for (var i = 0; i < coefficients.length; i++) {
       final a = coefficients[i];
       if (a == 0) continue;
       for (var j = 0; j < other.coefficients.length; j++) {
-        r[i + j] ^= GF256.mul(a, other.coefficients[j]);
+        r[i + j] ^= Gf256.mul(a, other.coefficients[j]);
       }
     }
     return GfPoly(r);
@@ -119,20 +123,6 @@ class GfPoly {
     }
     return GfPoly(out);
   }
-
-  @override
-  bool operator ==(Object other) {
-    if (other is! GfPoly || other.coefficients.length != coefficients.length) {
-      return false;
-    }
-    for (var i = 0; i < coefficients.length; i++) {
-      if (coefficients[i] != other.coefficients[i]) return false;
-    }
-    return true;
-  }
-
-  @override
-  int get hashCode => Object.hashAll(coefficients);
 
   @override
   String toString() => 'GfPoly($coefficients)';

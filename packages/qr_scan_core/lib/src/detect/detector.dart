@@ -2,6 +2,7 @@ import 'dart:math' as math;
 
 import '../common/bit_matrix.dart';
 import '../common/geometry.dart';
+import '../common/module_geometry.dart';
 import '../common/results.dart';
 import '../common/version.dart';
 import 'alignment_grid.dart';
@@ -16,7 +17,7 @@ class DetectedSymbol {
   const DetectedSymbol({
     required this.modules,
     required this.corners,
-    required this.triplet,
+    required this.map,
     required this.piecewise,
   });
 
@@ -24,19 +25,27 @@ class DetectedSymbol {
 
   final Quad corners;
 
-  final FinderTriplet triplet;
+  final ModuleMapper map;
 
   final bool piecewise;
 
   int get dimension => modules.width;
 }
 
-class Detection {
-  const Detection(this.candidates, [this.failure]);
+sealed class Detection {
+  const Detection();
+}
+
+final class DetectionSampled extends Detection {
+  const DetectionSampled(this.candidates);
 
   final List<DetectedSymbol> candidates;
+}
 
-  final ScanFailure? failure;
+final class DetectionRejected extends Detection {
+  const DetectionRejected(this.failure);
+
+  final ScanFailure failure;
 }
 
 class _Mapping {
@@ -54,19 +63,30 @@ class Detector {
 
   final BitMatrix image;
 
-  static const List<double> alignmentAllowances = [4, 8, 16];
+  static const List<double> alignmentAllowancesModules = [4, 8, 16];
+
+  static const double minModulePixels = 1;
+
+  static const int maxTimingDisagreementModules = 16;
+
+  static const double ambiguousSizeModules = 2;
 
   Detection detect(FinderTriplet triplet, {int? dimension}) {
     final moduleSize = estimateModuleSize(triplet);
-    if (!moduleSize.isFinite || moduleSize < 1) {
-      return const Detection([], GeometryRejected('module size below 1 px'));
+    if (moduleSize == null) {
+      return const DetectionRejected(
+        GeometryRejected('module size below 1 px'),
+      );
     }
 
-    final sizes = dimension != null
-        ? [dimension]
-        : candidateDimensions(triplet, moduleSize);
+    final List<int> sizes;
+    if (dimension != null) {
+      sizes = [dimension];
+    } else {
+      sizes = candidateDimensions(triplet, moduleSize);
+    }
     if (sizes.isEmpty) {
-      return const Detection([], GeometryRejected('no valid symbol size'));
+      return const DetectionRejected(GeometryRejected('no valid symbol size'));
     }
 
     final out = <DetectedSymbol>[];
@@ -81,7 +101,8 @@ class Detector {
       }
       out.addAll(symbols);
     }
-    return Detection(out, out.isEmpty ? failure : null);
+    if (out.isEmpty) return DetectionRejected(failure);
+    return DetectionSampled(out);
   }
 
   List<DetectedSymbol> _sample(
@@ -108,8 +129,8 @@ class Detector {
       out.add(
         DetectedSymbol(
           modules: modules,
-          corners: _corners(m.transform, version.size),
-          triplet: t,
+          corners: _corners(m.map, version.size),
+          map: m.map,
           piecewise: m.piecewise,
         ),
       );
@@ -130,16 +151,16 @@ class Detector {
       FinderEdgeEstimator(image),
       moduleSize,
     );
-    final last = grid.size - 1;
+    final last = grid.lineCount - 1;
     final bottomRight =
         grid.found(last, last) ??
-        _searchBottomRight(finder, grid.point(last, last));
+        _searchBottomRight(finder, grid.predictedOrFound(last, last));
 
     final global = globalTransform(t, bottomRight, version.size);
     if (global == null) return const [];
 
     final out = <_Mapping>[];
-    final piecewise = GridSampler.piecewise(grid.lines, grid.points);
+    final piecewise = grid.piecewiseMapper();
     if (piecewise != null) {
       out.add(_Mapping(piecewise, global, piecewise: true));
     }
@@ -155,10 +176,8 @@ class Detector {
   ) {
     final dim = version.size;
     final finder = AlignmentPatternFinder(image, moduleSize);
-    final bottomRight = _searchBottomRight(
-      finder,
-      affine.apply(dim - 6.5, dim - 6.5),
-    );
+    final far = ModuleGeometry.farAlignmentCentre(dim);
+    final bottomRight = _searchBottomRight(finder, affine.apply(far, far));
 
     final out = <_Mapping>[];
     if (bottomRight != null) {
@@ -187,13 +206,45 @@ class Detector {
     return out;
   }
 
-  static Quad _corners(PerspectiveTransform t, int dim) {
+  static const int cornerWindowModules = 25;
+
+  Quad refinedCorners(DetectedSymbol symbol) {
+    final n = symbol.dimension;
+    final w = n < cornerWindowModules ? n : cornerWindowModules;
+    final far = n - w;
+    final d = n.toDouble();
+    final q = symbol.corners;
+    return Quad(
+      _refinedCorner(symbol, ModuleWindow(0, 0, w, w), 0, 0, q.topLeft),
+      _refinedCorner(symbol, ModuleWindow(far, 0, n, w), d, 0, q.topRight),
+      _refinedCorner(symbol, ModuleWindow(far, far, n, n), d, d, q.bottomRight),
+      _refinedCorner(symbol, ModuleWindow(0, far, w, n), 0, d, q.bottomLeft),
+    );
+  }
+
+  Point _refinedCorner(
+    DetectedSymbol symbol,
+    ModuleWindow window,
+    double moduleX,
+    double moduleY,
+    Point fallback,
+  ) {
+    final fit = FinderEdgeEstimator(image)
+        .fitModuleEdges(symbol.map, symbol.modules, window);
+    if (fit == null) return fallback;
+
+    final p = fit.apply(moduleX, moduleY);
+    if (!p.x.isFinite || !p.y.isFinite) return fallback;
+    return p;
+  }
+
+  static Quad _corners(ModuleMapper map, int dim) {
     final d = dim.toDouble();
-    return Quad(t.apply(0, 0), t.apply(d, 0), t.apply(d, d), t.apply(0, d));
+    return Quad(map(0, 0), map(d, 0), map(d, d), map(0, d));
   }
 
   Point? _searchBottomRight(AlignmentPatternFinder finder, Point estimate) {
-    for (final allowance in alignmentAllowances) {
+    for (final allowance in alignmentAllowancesModules) {
       final p = finder.find(estimate.x, estimate.y, allowance);
       if (p != null) return p;
     }
@@ -208,44 +259,55 @@ class Detector {
     final tl = t.topLeft.point;
     final tr = t.topRight.point;
     final bl = t.bottomLeft.point;
-    final far = dim - 3.5;
+    const c = ModuleGeometry.finderCentre;
+    final far = ModuleGeometry.farFinderCentre(dim);
 
     Point brModule = Point(far, far);
-    Point brImage = tr - tl + bl;
+    Point brPixel = tr - tl + bl;
     if (alignment != null) {
-      brModule = Point(dim - 6.5, dim - 6.5);
-      brImage = alignment;
+      final a = ModuleGeometry.farAlignmentCentre(dim);
+      brModule = Point(a, a);
+      brPixel = alignment;
     }
 
     return PerspectiveTransform.fromPoints(
-      [const Point(3.5, 3.5), Point(far, 3.5), brModule, Point(3.5, far)],
-      [tl, tr, brImage, bl],
+      [const Point(c, c), Point(far, c), brModule, Point(c, far)],
+      [tl, tr, brPixel, bl],
     );
   }
 
-  double estimateModuleSize(FinderTriplet t) {
+  double? estimateModuleSize(FinderTriplet t) {
+    final size = _measuredModuleSize(t);
+    if (!size.isFinite || size < minModulePixels) return null;
+    return size;
+  }
+
+  double _measuredModuleSize(FinderTriplet t) {
     final a = _moduleSizeAlong(t.topLeft.point, t.topRight.point);
     final b = _moduleSizeAlong(t.topLeft.point, t.bottomLeft.point);
-    if (a.isNaN && b.isNaN) return t.moduleSize;
-    if (a.isNaN) return b;
-    if (b.isNaN) return a;
+    if (a == null && b == null) return t.moduleSize;
+    if (a == null) return b!;
+    if (b == null) return a;
     return (a + b) / 2;
   }
 
-  double _moduleSizeAlong(Point from, Point to) {
+  double? _moduleSizeAlong(Point from, Point to) {
     final atFrom = _finderWidth(from, to);
     final atTo = _finderWidth(to, from);
-    if (atFrom.isNaN) return atTo / 7;
-    if (atTo.isNaN) return atFrom / 7;
-    return (atFrom + atTo) / 14;
+    const width = ModuleGeometry.finderWidth;
+    if (atFrom == null && atTo == null) return null;
+    if (atFrom == null) return atTo! / width;
+    if (atTo == null) return atFrom / width;
+    return (atFrom + atTo) / (2 * width);
   }
 
-  double _finderWidth(Point centre, Point to) {
+  double? _finderWidth(Point centre, Point to) {
     final fromX = centre.x.floor();
     final fromY = centre.y.floor();
     final toX = to.x.floor();
     final toY = to.y.floor();
     final forward = _darkLightDarkLength(fromX, fromY, toX, toY);
+    if (forward == null) return null;
 
     var scale = 1.0;
     var backX = fromX - (toX - fromX);
@@ -269,10 +331,11 @@ class Detector {
     backX = (fromX + (backX - fromX) * scale).floor();
 
     final backward = _darkLightDarkLength(fromX, fromY, backX, backY);
+    if (backward == null) return null;
     return forward + backward - 1;
   }
 
-  double _darkLightDarkLength(int fromX, int fromY, int toX, int toY) {
+  double? _darkLightDarkLength(int fromX, int fromY, int toX, int toY) {
     final steep = (toY - fromY).abs() > (toX - fromX).abs();
     var fx = fromX;
     var fy = fromY;
@@ -312,7 +375,7 @@ class Detector {
       }
     }
     if (state == 2) return _distance(tx + xStep, ty, fx, fy);
-    return double.nan;
+    return null;
   }
 
   static double _distance(int ax, int ay, int bx, int by) {
@@ -324,20 +387,31 @@ class Detector {
   static List<int> estimateDimensions(FinderTriplet t, double moduleSize) {
     final across = t.topLeft.point.distanceTo(t.topRight.point) / moduleSize;
     final down = t.topLeft.point.distanceTo(t.bottomLeft.point) / moduleSize;
-    final raw = (across + down) / 2 + 7;
-    if (raw < 21 - 4 || raw > 177 + 4) return const [];
+    final raw = (across + down) / 2 + ModuleGeometry.finderWidth;
+    const slack = 4;
+    if (raw < Version.minSize - slack || raw > Version.maxSize + slack) {
+      return const [];
+    }
 
-    final version = (raw - 17) / 4;
-    final below = 17 + 4 * version.floor().clamp(1, 40);
-    final above = 17 + 4 * version.ceil().clamp(1, 40);
+    final version = (raw - Version.sizeOf(0)) / 4;
+    final below = Version.sizeOf(_clampVersion(version.floor()));
+    final above = Version.sizeOf(_clampVersion(version.ceil()));
     if (below == above) return [below];
 
     final dBelow = (raw - below).abs();
     final dAbove = (raw - above).abs();
     final nearer = dBelow <= dAbove ? below : above;
     final farther = dBelow <= dAbove ? above : below;
-    if ((dBelow - dAbove).abs() < 2) return [nearer, farther];
+    if ((dBelow - dAbove).abs() < ambiguousSizeModules) {
+      return [nearer, farther];
+    }
     return [nearer];
+  }
+
+  static int _clampVersion(int v) {
+    if (v < Version.minNumber) return Version.minNumber;
+    if (v > Version.maxNumber) return Version.maxNumber;
+    return v;
   }
 
   List<int> candidateDimensions(FinderTriplet t, double moduleSize) {
@@ -348,14 +422,21 @@ class Detector {
     final out = <int>[];
     void add(int? d) {
       if (d == null || out.contains(d)) return;
-      if (estimated.isNotEmpty && (d - estimated.first).abs() > 16) return;
+      if (estimated.isEmpty) {
+        out.add(d);
+        return;
+      }
+      final disagreement = (d - estimated.first).abs();
+      if (disagreement > maxTimingDisagreementModules) return;
       out.add(d);
     }
 
     if (row != null && row == column) add(row);
     add(row);
     add(column);
-    estimated.forEach(add);
+    for (final d in estimated) {
+      add(d);
+    }
     return out;
   }
 
@@ -381,7 +462,7 @@ class Detector {
 
   bool hasTimingPatterns(FinderTriplet t) {
     final moduleSize = estimateModuleSize(t);
-    if (!moduleSize.isFinite || moduleSize < 1) return false;
+    if (moduleSize == null) return false;
     return _timingRow(t, moduleSize) != null &&
         _timingColumn(t, moduleSize) != null;
   }

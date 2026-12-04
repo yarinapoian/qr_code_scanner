@@ -43,15 +43,27 @@ class Version {
 
   static const int maxNumber = 40;
 
+  static const int firstWithVersionInfo = 7;
+
+  static const int minSize = 21;
+
+  static const int maxSize = 177;
+
+  static int sizeOf(int number) => 17 + 4 * number;
+
+  static bool isValidSize(int size) {
+    return size >= minSize && size <= maxSize && (size - minSize) % 4 == 0;
+  }
+
   final int number;
 
   final List<int> alignmentCenters;
 
   final List<EcBlocks> _ecBlocks;
 
-  int get size => 17 + 4 * number;
+  int get size => sizeOf(number);
 
-  EcBlocks ecBlocksFor(EcLevel level) => _ecBlocks[level.index];
+  EcBlocks ecBlocksFor(EcLevel level) => _ecBlocks[tableColumn(level)];
 
   int get totalCodewords => _ecBlocks[0].totalCodewords;
 
@@ -61,7 +73,20 @@ class Version {
     return 2;
   }
 
-  bool get hasVersionInfo => number >= 7;
+  bool get hasVersionInfo => number >= firstWithVersionInfo;
+
+  static int tableColumn(EcLevel level) {
+    switch (level) {
+      case EcLevel.L:
+        return 0;
+      case EcLevel.M:
+        return 1;
+      case EcLevel.Q:
+        return 2;
+      case EcLevel.H:
+        return 3;
+    }
+  }
 
   static Version byNumber(int number) {
     RangeError.checkValueInInterval(number, minNumber, maxNumber, 'number');
@@ -69,8 +94,8 @@ class Version {
   }
 
   static Version? forSize(int size) {
-    if (size < 21 || size > 177 || (size - 17) % 4 != 0) return null;
-    return all[(size - 17) ~/ 4 - 1];
+    if (!isValidSize(size)) return null;
+    return all[(size - minSize) ~/ 4];
   }
 
   static final List<Version> all = _buildAll();
@@ -87,7 +112,7 @@ class Version {
     final row = _table[v - 1];
     final levels = <EcBlocks>[];
     var i = 0;
-    for (var level = 0; level < 4; level++) {
+    for (var column = 0; column < EcLevel.values.length; column++) {
       final ec = row.ec[i++];
       final groups = [EcBlockGroup(row.ec[i++], row.ec[i++])];
       final count2 = row.ec[i++];

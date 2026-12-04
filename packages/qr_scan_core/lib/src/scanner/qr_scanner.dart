@@ -1,6 +1,7 @@
 import '../common/bit_matrix.dart';
 import '../common/geometry.dart';
 import '../common/results.dart';
+import '../common/version.dart';
 import '../decode/matrix_decoder.dart';
 import '../detect/detector.dart';
 import '../detect/finder_pattern.dart';
@@ -9,78 +10,133 @@ import '../image/binarizer.dart';
 import '../image/luminance_image.dart';
 import 'scan_options.dart';
 import 'scan_report.dart';
+import 'scan_round.dart';
 
+/// Finds and decodes up to `ScanOptions.maxCodes` QR codes in a grey-scale photo.
+///
+/// The attempt order is fixed (local binarizer, global binarizer, then the
+/// same on the inverted image), so the same image always gives the same
+/// report. The scanner never throws on image content.
 class QrScanner {
-  QrScanner({this.options = const ScanOptions()});
+  /// Throws [ArgumentError] when [options] are out of range.
+  QrScanner({this.options = const ScanOptions()}) {
+    if (options.maxCodes < 1) {
+      throw ArgumentError.value(options.maxCodes, 'maxCodes', 'must be ≥ 1');
+    }
+    if (options.downscaleAbove < 1) {
+      throw ArgumentError.value(
+        options.downscaleAbove,
+        'downscaleAbove',
+        'must be ≥ 1',
+      );
+    }
+  }
 
   final ScanOptions options;
+
+  static const int maxAttemptsPerRound = 24;
+
+  static const double minModulePixels = 2;
 
   static const List<Binarizer> _binarizers = [
     LocalBlockBinarizer(),
     OtsuBinarizer(),
   ];
 
+  /// Scans [image] and returns every code found and the reason for any miss.
   ScanReport scan(LuminanceImage image) {
     if (image.width == 0 || image.height == 0) {
-      return ScanReport(const [], const [NotFound()]);
+      return ScanReport(const [], const NotFound());
     }
 
     final factor = _downscaleFactor(image);
     final downscaledImage = image.downscaled(factor);
-    final state = _ScanState(options.maxCodes);
+    final state = ScanState(options.maxCodes);
 
-    final done = _tryBinarizers(downscaledImage, state);
-    if (!done && options.tryInverted) {
+    _tryBinarizers(downscaledImage, state);
+    if (!state.full && options.tryInverted) {
       _tryBinarizers(downscaledImage.inverted(), state);
     }
     return state.report(factor);
   }
 
-  bool _tryBinarizers(LuminanceImage source, _ScanState state) {
+  void _tryBinarizers(LuminanceImage source, ScanState state) {
     for (final binarizer in _binarizers) {
-      if (state.full) return true;
-      final found = _pass(binarizer.binarize(source), state);
-      if (found && !state.hasOpenFailures) return true;
+      if (state.full) return;
+      final round = ScanRound(
+        _ImageRound(binarizer.binarize(source), options),
+        state,
+        maxAttempts: maxAttemptsPerRound,
+      );
+      final found = round.run();
+      if (found && !state.hasOpenFailures) return;
     }
-    return state.full;
   }
 
   int _downscaleFactor(LuminanceImage image) {
     final longer = image.width > image.height ? image.width : image.height;
-    return (longer / options.downscaleAbove).ceil();
+    final frameFactor = (longer / options.downscaleAbove).ceil();
+    if (frameFactor <= 1) return 1;
+
+    final preview = image.downscaled(frameFactor);
+    final binary = const LocalBlockBinarizer().binarize(preview);
+    final finders = FinderPatternFinder(binary).find();
+    if (finders.isEmpty) return frameFactor;
+
+    var smallestModule = finders.first.moduleSize;
+    for (final f in finders) {
+      if (f.moduleSize < smallestModule) smallestModule = f.moduleSize;
+    }
+    return _factorKeepingModule(smallestModule * frameFactor, frameFactor);
   }
 
-  bool _pass(BitMatrix binary, _ScanState state) {
-    final finders = <FinderPattern>[];
-    for (final f in FinderPatternFinder(binary).find()) {
-      if (!state.insideKnownCode(f.point)) finders.add(f);
-    }
-    final detector = Detector(binary);
-    final triplets = detector.rankTriplets(FinderSelector.triplets(finders));
+  static int _factorKeepingModule(double modulePixels, int frameFactor) {
+    final allowed = (modulePixels / minModulePixels).floor();
+    if (allowed < 1) return 1;
+    if (allowed > frameFactor) return frameFactor;
+    return allowed;
+  }
+}
 
-    final used = <FinderPattern>{};
-    var attempts = 0;
-    var foundAny = false;
-    for (final triplet in triplets) {
-      if (state.full || attempts >= options.maxTripletsPerPass) break;
-      if (triplet.patterns.any(used.contains)) continue;
-      attempts++;
+class _ImageRound implements RoundSource {
+  _ImageRound(this.binary, this.options) : detector = Detector(binary);
 
-      final result = _decodeTriplet(detector, triplet);
-      if (result is DecodeSuccess) {
-        if (state.add(result.code)) foundAny = true;
-        used.addAll(triplet.patterns);
-      } else if (result is DecodeFailure) {
-        state.fail(triplet, result.failure);
-      }
-    }
-    return foundAny;
+  final BitMatrix binary;
+
+  final ScanOptions options;
+
+  final Detector detector;
+
+  @override
+  List<FinderPattern> finders() => FinderPatternFinder(binary).find();
+
+  @override
+  List<FinderTriplet> rank(List<FinderTriplet> triplets) {
+    return detector.rankTriplets(triplets);
   }
 
-  DecodeResult _decodeTriplet(Detector detector, FinderTriplet triplet) {
+  @override
+  bool countsAsCandidate(FinderTriplet triplet) {
+    return detector.hasTimingPatterns(triplet);
+  }
+
+  @override
+  TripletOutcome decode(FinderTriplet triplet) {
     final detection = detector.detect(triplet);
-    var best = detection.failure ?? const NotFound();
-    final queue = List.of(detection.candidates);
+    switch (detection) {
+      case DetectionRejected(:final failure):
+        return TripletFailed(failure);
+      case DetectionSampled(:final candidates):
+        return _decodeCandidates(triplet, candidates);
+    }
+  }
+
+  TripletOutcome _decodeCandidates(
+    FinderTriplet triplet,
+    List<DetectedSymbol> candidates,
+  ) {
+    ScanFailure best = const NotFound();
+    final queue = List.of(candidates);
     final triedSizes = <int>{};
 
     while (queue.isNotEmpty) {
@@ -91,99 +147,35 @@ class QrScanner {
         candidate.modules,
         tryMirrored: options.tryMirrored,
       );
-      if (result is DecodeSuccess) {
-        final code = result.code;
-        var corners = candidate.corners;
-        if (code.mirrored) corners = _swapTopRightAndBottomLeft(corners);
-        return DecodeSuccess(code.withCorners(corners));
-      }
-
-      final failure = (result as DecodeFailure).failure;
-      best = moreInformative(best, failure);
-      if (failure is VersionMismatch) {
-        final size = 17 + 4 * failure.fromVersionInfo;
-        if (triedSizes.add(size)) {
-          queue.addAll(detector.detect(triplet, dimension: size).candidates);
-        }
+      switch (result) {
+        case DecodeSuccess(:final code):
+          final corners = detector.refinedCorners(candidate);
+          return TripletDecoded(code, _cornersInCodeOrder(code, corners));
+        case DecodeFailure(:final failure):
+          best = moreInformative(best, failure);
+          if (failure is VersionMismatch) {
+            final size = Version.sizeOf(failure.versionFromInfo);
+            if (triedSizes.add(size)) {
+              queue.addAll(_resample(triplet, size));
+            }
+          }
       }
     }
-    return DecodeFailure(best);
+    return TripletFailed(best);
   }
 
-  static Quad _swapTopRightAndBottomLeft(Quad q) {
+  List<DetectedSymbol> _resample(FinderTriplet triplet, int size) {
+    final detection = detector.detect(triplet, dimension: size);
+    switch (detection) {
+      case DetectionRejected():
+        return const [];
+      case DetectionSampled(:final candidates):
+        return candidates;
+    }
+  }
+
+  static Quad _cornersInCodeOrder(QrCode code, Quad q) {
+    if (!code.mirrored) return q;
     return Quad(q.topLeft, q.bottomLeft, q.bottomRight, q.topRight);
-  }
-}
-
-class _Failure {
-  _Failure(this.region, this.failure);
-
-  final Point region;
-  final ScanFailure failure;
-}
-
-class _ScanState {
-  _ScanState(this.maxCodes);
-
-  final int maxCodes;
-  final List<QrCode> codes = [];
-  final List<_Failure> _failures = [];
-
-  bool get full => codes.length >= maxCodes;
-
-  bool get hasOpenFailures => _openFailures().isNotEmpty;
-
-  bool insideKnownCode(Point p) => codes.any((c) => c.corners!.contains(p));
-
-  bool add(QrCode code) {
-    if (insideKnownCode(code.corners!.center)) return false;
-    codes.add(code);
-    return true;
-  }
-
-  void fail(FinderTriplet t, ScanFailure failure) {
-    _failures.add(_Failure(_centroid(t), failure));
-  }
-
-  List<ScanFailure> _openFailures() {
-    final open = <ScanFailure>[];
-    for (final f in _failures) {
-      if (!insideKnownCode(f.region)) open.add(f.failure);
-    }
-    return open;
-  }
-
-  ScanReport report(int factor) {
-    final scaled = <QrCode>[];
-    for (final c in codes) {
-      scaled.add(c.withCorners(_scale(c.corners!, factor)));
-    }
-
-    final open = _openFailures();
-    if (open.isEmpty) {
-      if (scaled.isEmpty) return ScanReport(scaled, const [NotFound()]);
-      return ScanReport(scaled, const []);
-    }
-
-    var best = open.first;
-    for (final f in open) {
-      best = moreInformative(best, f);
-    }
-    return ScanReport(scaled, [best]);
-  }
-
-  static Point _centroid(FinderTriplet t) {
-    final x = (t.topLeft.x + t.topRight.x + t.bottomLeft.x) / 3;
-    final y = (t.topLeft.y + t.topRight.y + t.bottomLeft.y) / 3;
-    return Point(x, y);
-  }
-
-  static Quad _scale(Quad q, int f) {
-    return Quad(
-      q.topLeft * f.toDouble(),
-      q.topRight * f.toDouble(),
-      q.bottomRight * f.toDouble(),
-      q.bottomLeft * f.toDouble(),
-    );
   }
 }

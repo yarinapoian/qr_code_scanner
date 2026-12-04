@@ -1,35 +1,67 @@
 import '../common/geometry.dart';
+import '../common/module_geometry.dart';
 import '../common/version.dart';
 import 'alignment_pattern.dart';
 import 'finder_edges.dart';
 import 'finder_selection.dart';
+import 'grid_sampler.dart';
+import 'homography_fit.dart';
+import 'perspective_transform.dart';
 
 class _Anchor {
   const _Anchor(this.module, this.pixel, this.weight);
 
   final Point module;
+
   final Point pixel;
+
   final double weight;
 }
 
+class _Cell {
+  const _Cell(this.row, this.column);
+
+  final int row;
+
+  final int column;
+}
+
+/// The alignment centres of one symbol, indexed by (row, column) of
+/// `Version.alignmentCenters`. Only this class knows the layout; the sampler
+/// gets a finished mapper from [piecewiseMapper].
 class AlignmentGrid {
-  AlignmentGrid._(this.lines, this.points, this._found);
+  AlignmentGrid._(this._lines, this._pixels, this._found);
 
-  final List<double> lines;
+  final List<double> _lines;
 
-  final List<List<Point>> points;
+  final List<List<Point>> _pixels;
 
   final List<List<bool>> _found;
 
-  static const double allowance = 6;
+  static const double searchAllowanceModules = 6;
 
-  static const double maxShift = 4.5;
+  static const double maxShiftModules = 4.5;
 
-  int get size => lines.length;
+  static const int minAnchorsForHomography = 5;
 
-  Point point(int i, int j) => points[i][j];
+  static const double seedEdgeWeight = 0.3;
 
-  Point? found(int i, int j) => _found[i][j] ? points[i][j] : null;
+  static const double anchorFalloffModules = 40;
+
+  static const double maxResidualModules = 1.5;
+
+  int get lineCount => _lines.length;
+
+  Point predictedOrFound(int row, int column) => _pixels[row][column];
+
+  Point? found(int row, int column) {
+    if (!_found[row][column]) return null;
+    return _pixels[row][column];
+  }
+
+  Point moduleCentre(int row, int column) {
+    return Point(_lines[column], _lines[row]);
+  }
 
   static AlignmentGrid discover(
     AlignmentPatternFinder finder,
@@ -40,63 +72,153 @@ class AlignmentGrid {
   ) {
     final lines = <double>[];
     for (final c in version.alignmentCenters) {
-      lines.add(c + 0.5);
+      lines.add(ModuleGeometry.moduleCentre(c));
     }
     final k = lines.length;
 
     final seeds = edges.correspondences(t, version.size, moduleSize);
     final anchors = <_Anchor>[];
-    for (var i = 0; i < seeds.module.length; i++) {
-      final weight = i < 3 ? 1.0 : 0.3;
-      anchors.add(_Anchor(seeds.module[i], seeds.pixel[i], weight));
+    for (var i = 0; i < seeds.length; i++) {
+      var weight = seedEdgeWeight;
+      if (seeds.isFinderCentre(i)) weight = 1.0;
+      anchors.add(_Anchor(seeds.modulePoints[i], seeds.pixelPoints[i], weight));
     }
 
     final tl = t.topLeft.point;
-    final points = List.generate(k, (_) => List<Point>.filled(k, tl));
+    final pixels = List.generate(k, (_) => List<Point>.filled(k, tl));
     final found = List.generate(k, (_) => List<bool>.filled(k, false));
 
     final order = _outwardOrder(k);
     for (var pass = 0; pass < 2; pass++) {
       for (final cell in order) {
-        final i = cell[0];
-        final j = cell[1];
+        final i = cell.row;
+        final j = cell.column;
         if (found[i][j]) continue;
 
         final module = Point(lines[j], lines[i]);
         final predicted = _predict(anchors, module, moduleSize);
-        points[i][j] = predicted;
-        if (_isFinderCorner(i, j, k)) continue;
+        pixels[i][j] = predicted;
+        if (ModuleGeometry.alignmentOverlapsFinder(i, j, k)) continue;
 
-        final hit = finder.find(predicted.x, predicted.y, allowance);
-        if (hit != null && hit.distanceTo(predicted) <= maxShift * moduleSize) {
-          points[i][j] = hit;
-          found[i][j] = true;
-          anchors.add(_Anchor(module, hit, 1.0));
-        }
+        final hit = finder.find(
+          predicted.x,
+          predicted.y,
+          searchAllowanceModules,
+        );
+        if (hit == null) continue;
+        if (hit.distanceTo(predicted) > maxShiftModules * moduleSize) continue;
+
+        pixels[i][j] = hit;
+        found[i][j] = true;
+        anchors.add(_Anchor(module, hit, 1.0));
       }
     }
-    return AlignmentGrid._(lines, points, found);
+
+    _rejectInconsistentHits(anchors, lines, pixels, found, moduleSize);
+    return AlignmentGrid._(lines, pixels, found);
   }
 
-  static List<List<int>> _outwardOrder(int k) {
-    final order = <List<int>>[];
+  static void _rejectInconsistentHits(
+    List<_Anchor> anchors,
+    List<double> lines,
+    List<List<Point>> pixels,
+    List<List<bool>> found,
+    double moduleSize,
+  ) {
+    final k = lines.length;
     for (var i = 0; i < k; i++) {
       for (var j = 0; j < k; j++) {
-        order.add([i, j]);
+        if (!found[i][j]) continue;
+
+        final module = Point(lines[j], lines[i]);
+        final others = <_Anchor>[];
+        for (final a in anchors) {
+          if (a.module != module) others.add(a);
+        }
+        final predicted = _predict(others, module, moduleSize);
+        final shift = predicted.distanceTo(pixels[i][j]);
+        if (shift <= maxResidualModules * moduleSize) continue;
+
+        pixels[i][j] = predicted;
+        found[i][j] = false;
+        anchors.removeWhere((a) => a.module == module);
+      }
+    }
+  }
+
+  ModuleMapper? piecewiseMapper() {
+    final k = _lines.length;
+    if (k < 2) return null;
+
+    final cells = <List<PerspectiveTransform>>[];
+    for (var i = 0; i < k - 1; i++) {
+      final row = <PerspectiveTransform>[];
+      for (var j = 0; j < k - 1; j++) {
+        final t = _cellTransform(i, j);
+        if (t == null) return null;
+        row.add(t);
+      }
+      cells.add(row);
+    }
+
+    Point map(double mx, double my) {
+      return cells[_cellOf(my)][_cellOf(mx)].apply(mx, my);
+    }
+
+    assert(_mapsEveryCentreToItsPixel(map));
+    return map;
+  }
+
+  PerspectiveTransform? _cellTransform(int i, int j) {
+    return PerspectiveTransform.fromPoints(
+      [
+        moduleCentre(i, j),
+        moduleCentre(i, j + 1),
+        moduleCentre(i + 1, j + 1),
+        moduleCentre(i + 1, j),
+      ],
+      [
+        _pixels[i][j],
+        _pixels[i][j + 1],
+        _pixels[i + 1][j + 1],
+        _pixels[i + 1][j],
+      ],
+    );
+  }
+
+  int _cellOf(double moduleCoordinate) {
+    final k = _lines.length;
+    var c = 0;
+    while (c < k - 2 && moduleCoordinate >= _lines[c + 1]) {
+      c++;
+    }
+    return c;
+  }
+
+  bool _mapsEveryCentreToItsPixel(ModuleMapper map) {
+    for (var i = 0; i < _lines.length; i++) {
+      for (var j = 0; j < _lines.length; j++) {
+        final module = moduleCentre(i, j);
+        final mapped = map(module.x, module.y);
+        if (mapped.distanceTo(_pixels[i][j]) > 1e-6) return false;
+      }
+    }
+    return true;
+  }
+
+  static List<_Cell> _outwardOrder(int k) {
+    final order = <_Cell>[];
+    for (var i = 0; i < k; i++) {
+      for (var j = 0; j < k; j++) {
+        order.add(_Cell(i, j));
       }
     }
     order.sort((a, b) {
-      final byDistance = (a[0] + a[1]).compareTo(b[0] + b[1]);
+      final byDistance = (a.row + a.column).compareTo(b.row + b.column);
       if (byDistance != 0) return byDistance;
-      return a[0].compareTo(b[0]);
+      return a.row.compareTo(b.row);
     });
     return order;
-  }
-
-  static bool _isFinderCorner(int i, int j, int k) {
-    return (i == 0 && j == 0) ||
-        (i == 0 && j == k - 1) ||
-        (i == k - 1 && j == 0);
   }
 
   static Point _predict(
@@ -104,29 +226,39 @@ class AlignmentGrid {
     Point module,
     double moduleSize,
   ) {
-    if (anchors.length >= 5) {
-      final from = <Point>[];
-      final to = <Point>[];
-      final weights = <double>[];
-      for (final a in anchors) {
-        final distance = a.module.distanceTo(module) / 40;
-        from.add(a.module);
-        to.add(a.pixel);
-        weights.add(a.weight / (1 + distance * distance));
-      }
-
-      final h = FinderEdgeEstimator.robustLeastSquares(
-        from,
-        to,
-        weights: weights,
-        maxResidual: 1.5 * moduleSize,
-      );
-      if (h != null) {
-        final r = h.apply(module.x, module.y);
-        if (r.x.isFinite && r.y.isFinite) return r;
-      }
+    if (anchors.length >= minAnchorsForHomography) {
+      final r = _predictByHomography(anchors, module, moduleSize);
+      if (r != null) return r;
     }
     return _affine(anchors[0], anchors[1], anchors[2], module);
+  }
+
+  static Point? _predictByHomography(
+    List<_Anchor> anchors,
+    Point module,
+    double moduleSize,
+  ) {
+    final modules = <Point>[];
+    final pixels = <Point>[];
+    final weights = <double>[];
+    for (final a in anchors) {
+      final distance = a.module.distanceTo(module) / anchorFalloffModules;
+      modules.add(a.module);
+      pixels.add(a.pixel);
+      weights.add(a.weight / (1 + distance * distance));
+    }
+
+    final h = HomographyFit.robust(
+      modules,
+      pixels,
+      weights: weights,
+      maxResidualPixels: maxResidualModules * moduleSize,
+    );
+    if (h == null) return null;
+
+    final r = h.apply(module.x, module.y);
+    if (!r.x.isFinite || !r.y.isFinite) return null;
+    return r;
   }
 
   static Point _affine(_Anchor a, _Anchor b, _Anchor c, Point m) {

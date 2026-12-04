@@ -79,6 +79,7 @@ class PhotoOptions {
     this.supersample = 3,
     this.seed = 0,
     this.clutter = 0,
+    this.barrel = 0,
   });
 
   final int dark;
@@ -100,6 +101,42 @@ class PhotoOptions {
   final int seed;
 
   final int clutter;
+
+  final double barrel;
+
+  @override
+  String toString() {
+    return 'PhotoOptions(noise $noiseSigma, blur $blurRadius, '
+        'gradient $gradient, seed $seed, barrel $barrel)';
+  }
+}
+
+class LensDistortion {
+  const LensDistortion(this.width, this.height, this.barrel);
+
+  final int width;
+
+  final int height;
+
+  final double barrel;
+
+  double get _radius2 => (width * width + height * height) / 4;
+
+  Point undistort(double x, double y) {
+    final dx = x - width / 2;
+    final dy = y - height / 2;
+    final f = 1 + barrel * (dx * dx + dy * dy) / _radius2;
+    return Point(width / 2 + dx * f, height / 2 + dy * f);
+  }
+
+  Point distort(Point undistorted) {
+    var p = undistorted;
+    for (var i = 0; i < 50; i++) {
+      final back = undistort(p.x, p.y);
+      p = Point(p.x + undistorted.x - back.x, p.y + undistorted.y - back.y);
+    }
+    return p;
+  }
 }
 
 class SyntheticPhoto {
@@ -159,24 +196,33 @@ void _draw(Float64List px, int width, int height, Placement p, PhotoOptions o) {
     for (final (u, v) in [(-q, -q), (n + q, -q), (n + q, n + q), (-q, n + q)])
       toImage.apply(u / n, v / n),
   ];
-  final minX = math.max(0, outer.map((e) => e.x).reduce(math.min).floor());
+  final slack = o.barrel == 0 ? 0 : (width + height) ~/ 8;
+  final minX = math.max(
+    0,
+    outer.map((e) => e.x).reduce(math.min).floor() - slack,
+  );
   final maxX = math.min(
     width - 1,
-    outer.map((e) => e.x).reduce(math.max).ceil(),
+    outer.map((e) => e.x).reduce(math.max).ceil() + slack,
   );
-  final minY = math.max(0, outer.map((e) => e.y).reduce(math.min).floor());
+  final minY = math.max(
+    0,
+    outer.map((e) => e.y).reduce(math.min).floor() - slack,
+  );
   final maxY = math.min(
     height - 1,
-    outer.map((e) => e.y).reduce(math.max).ceil(),
+    outer.map((e) => e.y).reduce(math.max).ceil() + slack,
   );
   final ss = o.supersample;
+  final lens = LensDistortion(width, height, o.barrel);
   for (var y = minY; y <= maxY; y++) {
     for (var x = minX; x <= maxX; x++) {
       var sum = 0.0;
       var inside = 0;
       for (var sy = 0; sy < ss; sy++) {
         for (var sx = 0; sx < ss; sx++) {
-          final m = toModule.apply(x + (sx + 0.5) / ss, y + (sy + 0.5) / ss);
+          final at = lens.undistort(x + (sx + 0.5) / ss, y + (sy + 0.5) / ss);
+          final m = toModule.apply(at.x, at.y);
           final u = m.x * n;
           final v = m.y * n;
           if (u < -q || v < -q || u >= n + q || v >= n + q) continue;
@@ -261,6 +307,12 @@ class Pose {
   final double tiltYDeg;
 
   final int margin;
+
+  @override
+  String toString() {
+    return 'Pose(module $moduleSize, rot $rotationDeg, '
+        'tilt $tiltXDeg/$tiltYDeg)';
+  }
 }
 
 Quad poseCorners(int n, Pose pose, double cx, double cy) {

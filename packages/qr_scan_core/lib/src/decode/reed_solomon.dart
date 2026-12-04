@@ -43,7 +43,7 @@ abstract final class ReedSolomon {
     final poly = GfPoly.fromHighToLow(codeword);
     final out = <int>[];
     for (var i = 0; i < ecCount; i++) {
-      out.add(poly.evaluateAt(GF256.expAlpha(i)));
+      out.add(poly.evaluateAt(Gf256.expAlpha(i)));
     }
     return out;
   }
@@ -58,21 +58,21 @@ abstract final class ReedSolomon {
     for (var k = 0; k < s.length; k++) {
       var d = s[k];
       for (var i = 1; i <= l && i < c.length; i++) {
-        d ^= GF256.mul(c[i], s[k - i]);
+        d ^= Gf256.mul(c[i], s[k - i]);
       }
       if (d == 0) {
         m++;
         continue;
       }
 
-      final coef = GF256.div(d, bCoef);
+      final coef = Gf256.div(d, bCoef);
       final t = List<int>.of(c);
       final needed = b.length + m;
       while (c.length < needed) {
         c.add(0);
       }
       for (var i = 0; i < b.length; i++) {
-        c[i + m] ^= GF256.mul(coef, b[i]);
+        c[i + m] ^= Gf256.mul(coef, b[i]);
       }
 
       if (2 * l <= k) {
@@ -91,7 +91,7 @@ abstract final class ReedSolomon {
   static List<int> chienSearch(GfPoly lambda, int n) {
     final out = <int>[];
     for (var p = 0; p < n; p++) {
-      if (lambda.evaluateAt(GF256.expAlpha(-(n - 1 - p))) == 0) out.add(p);
+      if (lambda.evaluateAt(Gf256.expAlpha(-(n - 1 - p))) == 0) out.add(p);
     }
     return out;
   }
@@ -106,11 +106,11 @@ abstract final class ReedSolomon {
     final dLambda = lambda.derivative();
     final out = <int>[];
     for (final p in positions) {
-      final x = GF256.expAlpha(n - 1 - p);
-      final xInv = GF256.inv(x);
+      final x = Gf256.expAlpha(n - 1 - p);
+      final xInv = Gf256.inv(x);
       final denom = dLambda.evaluateAt(xInv);
       if (denom == 0) return null;
-      final e = GF256.mul(x, GF256.div(omega.evaluateAt(xInv), denom));
+      final e = Gf256.mul(x, Gf256.div(omega.evaluateAt(xInv), denom));
       if (e == 0) return null;
       out.add(e);
     }

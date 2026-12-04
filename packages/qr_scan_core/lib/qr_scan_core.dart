@@ -1,3 +1,6 @@
+/// A pure-Dart QR Code reader (ISO/IEC 18004, versions 1–40).
+///
+/// Use `QrScanner` for photos and `QrMatrixDecoder` for module matrices.
 library;
 
 export 'src/common/bit_matrix.dart' show BitMatrix;

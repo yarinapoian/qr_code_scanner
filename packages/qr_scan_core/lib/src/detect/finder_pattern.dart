@@ -1,5 +1,6 @@
 import '../common/bit_matrix.dart';
 import '../common/geometry.dart';
+import '../common/version.dart';
 
 class FinderPattern {
   const FinderPattern(this.x, this.y, this.moduleSize, [this.count = 1]);
@@ -14,18 +15,27 @@ class FinderPattern {
 
   Point get point => Point(x, y);
 
-  bool aboutEquals(double size, double px, double py) {
-    if ((py - y).abs() > size || (px - x).abs() > size) return false;
-    final diff = (size - moduleSize).abs();
+  bool aboutEquals({
+    required double centreX,
+    required double centreY,
+    required double otherModuleSize,
+  }) {
+    final far = otherModuleSize;
+    if ((centreY - y).abs() > far || (centreX - x).abs() > far) return false;
+    final diff = (otherModuleSize - moduleSize).abs();
     return diff <= 1.0 || diff <= moduleSize;
   }
 
-  FinderPattern combine(double px, double py, double size) {
+  FinderPattern combine({
+    required double centreX,
+    required double centreY,
+    required double otherModuleSize,
+  }) {
     final n = count + 1;
     return FinderPattern(
-      (count * x + px) / n,
-      (count * y + py) / n,
-      (count * moduleSize + size) / n,
+      (count * x + centreX) / n,
+      (count * y + centreY) / n,
+      (count * moduleSize + otherModuleSize) / n,
       n,
     );
   }
@@ -52,12 +62,14 @@ class FinderPatternFinder {
     final w = image.width;
     if (w < 7 || h < 7) return const [];
 
-    final rowStep = ((3 * h) ~/ (4 * 177)).clamp(1, 3);
+    final rowStep = ((3 * h) ~/ (4 * Version.maxSize)).clamp(1, 3);
     for (var y = rowStep - 1; y < h; y += rowStep) {
       _scanRow(y);
     }
 
-    return List<FinderPattern>.of(_candidates)..sort(_byConfidence);
+    final sorted = List<FinderPattern>.of(_candidates);
+    sorted.sort(_byConfidence);
+    return sorted;
   }
 
   static int _byConfidence(FinderPattern a, FinderPattern b) {
@@ -150,28 +162,43 @@ class FinderPatternFinder {
     var cx = _centerFromEnd(runs, endX);
 
     final cy = crossCheckVertical(cx.floor(), y, runs[2], total);
-    if (cy.isNaN) return;
-    cx = crossCheckHorizontal(cx.floor(), cy.floor(), runs[2], total);
-    if (cx.isNaN) return;
+    if (cy == null) return;
+    final checkedX = crossCheckHorizontal(
+      cx.floor(),
+      cy.floor(),
+      runs[2],
+      total,
+    );
+    if (checkedX == null) return;
+    cx = checkedX;
     if (!crossCheckDiagonal(cx.floor(), cy.floor())) return;
 
     final size = total / 7.0;
     for (var i = 0; i < _candidates.length; i++) {
-      if (_candidates[i].aboutEquals(size, cx, cy)) {
-        _candidates[i] = _candidates[i].combine(cx, cy, size);
+      final same = _candidates[i].aboutEquals(
+        centreX: cx,
+        centreY: cy,
+        otherModuleSize: size,
+      );
+      if (same) {
+        _candidates[i] = _candidates[i].combine(
+          centreX: cx,
+          centreY: cy,
+          otherModuleSize: size,
+        );
         return;
       }
     }
     _candidates.add(FinderPattern(cx, cy, size));
   }
 
-  double crossCheckVertical(
+  double? crossCheckVertical(
     int cx,
     int startY,
     int maxCount,
     int originalTotal,
   ) {
-    if (cx < 0 || cx >= image.width) return double.nan;
+    if (cx < 0 || cx >= image.width) return null;
     return _crossCheck(
       startY,
       image.height,
@@ -181,13 +208,13 @@ class FinderPatternFinder {
     );
   }
 
-  double crossCheckHorizontal(
+  double? crossCheckHorizontal(
     int startX,
     int cy,
     int maxCount,
     int originalTotal,
   ) {
-    if (cy < 0 || cy >= image.height) return double.nan;
+    if (cy < 0 || cy >= image.height) return null;
     return _crossCheck(
       startX,
       image.width,
@@ -197,7 +224,7 @@ class FinderPatternFinder {
     );
   }
 
-  double _crossCheck(
+  double? _crossCheck(
     int start,
     int length,
     bool Function(int i) isDark,
@@ -211,40 +238,41 @@ class FinderPatternFinder {
       c[2]++;
       i--;
     }
-    if (i < 0) return double.nan;
+    if (i < 0) return null;
     while (i >= 0 && !isDark(i) && c[1] <= maxCount) {
       c[1]++;
       i--;
     }
-    if (i < 0 || c[1] > maxCount) return double.nan;
+    if (i < 0 || c[1] > maxCount) return null;
     while (i >= 0 && isDark(i) && c[0] <= maxCount) {
       c[0]++;
       i--;
     }
-    if (c[0] > maxCount) return double.nan;
+    if (c[0] > maxCount) return null;
 
     i = start + 1;
     while (i < length && isDark(i)) {
       c[2]++;
       i++;
     }
-    if (i == length) return double.nan;
+    if (i == length) return null;
     while (i < length && !isDark(i) && c[3] < maxCount) {
       c[3]++;
       i++;
     }
-    if (i == length || c[3] >= maxCount) return double.nan;
+    if (i == length || c[3] >= maxCount) return null;
     while (i < length && isDark(i) && c[4] < maxCount) {
       c[4]++;
       i++;
     }
-    if (c[4] >= maxCount) return double.nan;
+    if (c[4] >= maxCount) return null;
 
     final total = _sum(c);
     if (5 * (total - originalTotal).abs() >= 2 * originalTotal) {
-      return double.nan;
+      return null;
     }
-    return foundPatternCross(c) ? _centerFromEnd(c, i) : double.nan;
+    if (!foundPatternCross(c)) return null;
+    return _centerFromEnd(c, i);
   }
 
   bool crossCheckDiagonal(int cx, int cy) {

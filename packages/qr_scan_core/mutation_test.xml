@@ -1,34 +1,52 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<!-- Mutation testing of the decoding core (docs/testing.md, quality gates).
-     Run: dart run mutation_test mutation_test.xml --exclude-strings -f md
-     Commands run in order per mutant; the first one that fails kills it and
-     the rest are skipped. Fast unit tests go first; the decoder property
-     test (~30 s) only runs for mutants the unit tests missed. It is needed
-     because version_info, mask, data_blocks, codeword_placement and
-     matrix_decoder have no unit tests of their own since D7. -->
+<!-- Mutation testing of the whole core (docs/testing.md, quality gates).
+     Run: dart run mutation_test mutation_test.xml --rules rules.xml -f md
+     rules.xml is the built-in rule set without its loop exclusions; loops that
+     never end are killed by the per-command timeout.
+     The whole core is about 3,000 mutants (~10 machine-hours). Run one module
+     at a time on copies of the repository, e.g. pass only lib/src/detect/*.dart
+     files on the command line instead of this file list. -->
 <mutations version="1.0">
   <files>
+    <file>lib/src/common/bit_matrix.dart</file>
+    <file>lib/src/common/ec_level.dart</file>
+    <file>lib/src/common/geometry.dart</file>
     <file>lib/src/common/gf256.dart</file>
-    <file>lib/src/decode/reed_solomon.dart</file>
-    <file>lib/src/decode/format_info.dart</file>
-    <file>lib/src/decode/version_info.dart</file>
-    <file>lib/src/decode/mask.dart</file>
-    <file>lib/src/decode/data_blocks.dart</file>
-    <file>lib/src/decode/codeword_placement.dart</file>
+    <file>lib/src/common/results.dart</file>
+    <file>lib/src/common/version.dart</file>
+    <file>lib/src/decode/bit_source.dart</file>
     <file>lib/src/decode/bitstream.dart</file>
+    <file>lib/src/decode/codeword_placement.dart</file>
+    <file>lib/src/decode/data_blocks.dart</file>
+    <file>lib/src/decode/format_info.dart</file>
+    <file>lib/src/decode/function_patterns.dart</file>
+    <file>lib/src/decode/mask.dart</file>
     <file>lib/src/decode/matrix_decoder.dart</file>
+    <file>lib/src/decode/reed_solomon.dart</file>
+    <file>lib/src/decode/version_info.dart</file>
+    <file>lib/src/detect/alignment_grid.dart</file>
+    <file>lib/src/detect/alignment_pattern.dart</file>
+    <file>lib/src/detect/detector.dart</file>
+    <file>lib/src/detect/finder_edges.dart</file>
+    <file>lib/src/detect/finder_pattern.dart</file>
+    <file>lib/src/detect/finder_selection.dart</file>
+    <file>lib/src/detect/grid_sampler.dart</file>
+    <file>lib/src/detect/perspective_transform.dart</file>
+    <file>lib/src/detect/timing_pattern.dart</file>
+    <file>lib/src/image/binarizer.dart</file>
+    <file>lib/src/image/luminance_image.dart</file>
+    <file>lib/src/scanner/qr_scanner.dart</file>
+    <file>lib/src/scanner/scan_options.dart</file>
+    <file>lib/src/scanner/scan_report.dart</file>
   </files>
   <exclude>
-    <!-- comments and documentation -->
     <token begin="//" end="\n"/>
     <token begin="/*" end="*/"/>
-    <!-- imports; string literals are skipped with exclude-strings -->
     <token begin="import" end=";"/>
-    <!-- guard against mutants that loop forever -->
-    <regex pattern="(while|for)\s*\(.*\)"/>
+    <token begin="export" end=";"/>
   </exclude>
   <commands>
-    <command group="unit" expected-return="0" working-directory="." timeout="120">dart test test/decode test/common -t unit --reporter silent</command>
-    <command group="property" expected-return="0" working-directory="." timeout="240">dart test test/decode/matrix_decoder_property_test.dart --reporter silent</command>
+    <command group="unit" expected-return="0" working-directory="." timeout="120">dart test -t unit --reporter silent</command>
+    <command group="fast" expected-return="0" working-directory="." timeout="600">dart test -x unit -x slow -x oracle --reporter silent</command>
   </commands>
 </mutations>

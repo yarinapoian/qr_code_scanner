@@ -9,11 +9,15 @@ import '../support/bit_writer.dart';
 
 final v1 = Version.byNumber(1);
 
-String? textOf(BitWriter w, {Version? version, int capacity = 19}) =>
-    BitstreamParser.parse(
-      w.toBytes(capacity: capacity),
-      version ?? v1,
-    ).message?.text;
+String? textOf(BitWriter w, {Version? version, int capacity = 19}) {
+  final r = BitstreamParser.parse(w.toBytes(capacity: capacity), version ?? v1);
+  switch (r) {
+    case ParseSuccess(:final message):
+      return message.text;
+    case ParseFailure():
+      return null;
+  }
+}
 
 void main() {
   test('ISO 18004 §7.4.3: numeric mode, Annex I example "01234567"', () {
@@ -39,8 +43,8 @@ void main() {
     expect(textOf(w), 'Пр😀');
   });
 
-  test('ISO 18004 §7.4.2: ECI 3 is ISO-8859-1, ECI 26 is UTF-8', () {
-    for (final (eci, text) in [(3, 'Ã©'), (26, 'é')]) {
+  for (final (eci, text) in [(3, 'Ã©'), (26, 'é')]) {
+    test('ISO 18004 §7.4.2: ECI $eci reads C3 A9 as "$text"', () {
       final w = BitWriter()
         ..write(7, 4)
         ..write(eci, 8)
@@ -49,36 +53,38 @@ void main() {
         ..write(0xC3, 8)
         ..write(0xA9, 8)
         ..write(0, 4);
-      expect(textOf(w), text, reason: 'ECI $eci');
-    }
-  });
+      expect(textOf(w), text);
+    });
+  }
 
-  test(
-    'ISO 18004 Table 3: count lengths at version boundaries 9/10, 26/27',
-    () {
-      for (final (v, nBits, aBits, bBits) in [
-        (9, 10, 9, 8),
-        (10, 12, 11, 16),
-        (26, 12, 11, 16),
-        (27, 14, 13, 16),
-      ]) {
-        final w = BitWriter()
-          ..write(1, 4)
-          ..write(1, nBits)
-          ..write(7, 4)
-          ..write(2, 4)
-          ..write(1, aBits)
-          ..write(10, 6)
-          ..write(4, 4)
-          ..write(1, bBits)
-          ..write(0x7A, 8)
-          ..write(0, 4);
-        expect(
-          textOf(w, version: Version.byNumber(v), capacity: 40),
-          '7Az',
-          reason: 'v$v',
-        );
-      }
-    },
-  );
+  for (final (v, nBits, aBits, bBits) in [
+    (9, 10, 9, 8),
+    (10, 12, 11, 16),
+    (26, 12, 11, 16),
+    (27, 14, 13, 16),
+  ]) {
+    test(
+      'ISO 18004 Table 3: count lengths of v$v are $nBits/$aBits/$bBits bits',
+      () {
+        {
+          final w = BitWriter()
+            ..write(1, 4)
+            ..write(1, nBits)
+            ..write(7, 4)
+            ..write(2, 4)
+            ..write(1, aBits)
+            ..write(10, 6)
+            ..write(4, 4)
+            ..write(1, bBits)
+            ..write(0x7A, 8)
+            ..write(0, 4);
+          expect(textOf(w, version: Version.byNumber(v), capacity: 40), '7Az');
+        }
+      },
+    );
+  }
+
+  test('guard: Kanji has no character count in the MVP', () {
+    expect(() => Mode.kanji.countBits(0), throwsArgumentError);
+  });
 }

@@ -25,6 +25,7 @@ void main() {
       final rnd = Random(4242);
       var ours = 0, zx = 0, zb = 0, agreeZx = 0, agreeZb = 0;
       final disagreements = <String>[];
+      final lostToZxing = <String>[];
       for (var k = 0; k < 120; k++) {
         final text = textFrom(
           textPools.values.elementAt(k % 4),
@@ -53,27 +54,15 @@ void main() {
         final path = '${dir.path}/$k.pgm';
         writePgm(path, p.image);
 
-        final mine = QrScanner()
-            .scan(p.image)
-            .codes
-            .map((c) => c.bytes.toList())
-            .toList();
+        final myCodes = QrScanner().scan(p.image).codes;
+        final mine = myCodes.map((c) => c.bytes.toList()).toList();
         final z = hasZxing ? zxingRead(path) : const <List<int>>[];
         final b = hasZbar ? zbarRead(path) : const <List<int>>[];
-        final truth = s.rows.isEmpty
-            ? <int>[]
-            : QrMatrixDecoder.decode(matrixOf(s)) is DecodeSuccess
-            ? (QrMatrixDecoder.decode(matrixOf(s)) as DecodeSuccess).code.bytes
-                  .toList()
-            : <int>[];
         if (mine.isNotEmpty) {
           ours++;
-          expect(
-            eq.equals(mine.single, truth),
-            isTrue,
-            reason: 'our read of #$k is wrong',
-          );
+          expect(myCodes.single.text, text, reason: 'our read of #$k is wrong');
         }
+        if (z.isNotEmpty && mine.isEmpty) lostToZxing.add('#$k');
         if (z.isNotEmpty) zx++;
         if (b.isNotEmpty) zb++;
         if (mine.isNotEmpty && z.isNotEmpty) {
@@ -93,6 +82,7 @@ void main() {
         'agree with ZXing $agreeZx, with zbar $agreeZb, disagreements $disagreements',
       );
       expect(disagreements, isEmpty);
+      expect(lostToZxing, isEmpty, reason: 'photos ZXing reads and we do not');
     },
     skip: hasZxing || hasZbar ? false : 'ZXingReader / zbarimg not installed',
     timeout: const Timeout(Duration(minutes: 5)),

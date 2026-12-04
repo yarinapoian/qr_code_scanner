@@ -1,3 +1,5 @@
+/// A grid of booleans, dark = true. `x` is the column, `y` the row, both
+/// from the top-left corner.
 class BitMatrix {
   factory BitMatrix(int width, int height) {
     if (width < 0 || height < 0) {
@@ -10,6 +12,7 @@ class BitMatrix {
 
   factory BitMatrix.square(int size) => BitMatrix(size, size);
 
+  /// Rows top to bottom; throws [ArgumentError] when rows differ in length.
   factory BitMatrix.fromRows(List<List<bool>> rows) {
     final height = rows.length;
     final width = height == 0 ? 0 : rows[0].length;
@@ -26,6 +29,7 @@ class BitMatrix {
     return m;
   }
 
+  /// A matrix from a text picture, one line per row, [dark] marks a set cell.
   factory BitMatrix.parse(String picture, {String dark = '#'}) {
     final lines = <String>[];
     var width = 0;
@@ -93,6 +97,7 @@ class BitMatrix {
     return BitMatrix._raw(width, height, cells);
   }
 
+  /// A copy with rows and columns swapped: how a mirrored symbol is read.
   BitMatrix transposed() {
     final m = BitMatrix(height, width);
     for (var y = 0; y < height; y++) {

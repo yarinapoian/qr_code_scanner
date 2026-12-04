@@ -1,5 +1,22 @@
 import '../common/bit_matrix.dart';
+import '../common/version.dart';
 import 'format_info.dart' show bchRemainder, bitCount;
+
+sealed class VersionInfoReading {
+  const VersionInfoReading();
+}
+
+final class VersionInfoRead extends VersionInfoReading {
+  const VersionInfoRead(this.version, this.bitErrors);
+
+  final int version;
+
+  final int bitErrors;
+}
+
+final class VersionInfoUnreadable extends VersionInfoReading {
+  const VersionInfoUnreadable();
+}
 
 abstract final class VersionInfoCodec {
   static const int generator = 0x1F25;
@@ -10,18 +27,23 @@ abstract final class VersionInfoCodec {
 
   static List<int> _buildValidCodewords() {
     final out = <int>[];
-    for (var v = 7; v <= 40; v++) {
+    for (var v = Version.firstWithVersionInfo; v <= Version.maxNumber; v++) {
       out.add(encode(v));
     }
     return List.unmodifiable(out);
   }
 
   static int encode(int version) {
-    RangeError.checkValueInInterval(version, 7, 40, 'version');
+    RangeError.checkValueInInterval(
+      version,
+      Version.firstWithVersionInfo,
+      Version.maxNumber,
+      'version',
+    );
     return (version << 12) | bchRemainder(version << 12, generator, 12);
   }
 
-  static int? decode(List<int> readings) {
+  static VersionInfoReading decode(List<int> readings) {
     var best = -1;
     var bestDistance = 19;
     for (final r in readings) {
@@ -29,12 +51,12 @@ abstract final class VersionInfoCodec {
         final d = bitCount(r ^ validCodewords[i]);
         if (d < bestDistance) {
           bestDistance = d;
-          best = i + 7;
+          best = i + Version.firstWithVersionInfo;
         }
       }
     }
-    if (bestDistance > maxBitErrors) return null;
-    return best;
+    if (bestDistance > maxBitErrors) return const VersionInfoUnreadable();
+    return VersionInfoRead(best, bestDistance);
   }
 
   static List<int> read(BitMatrix m) {

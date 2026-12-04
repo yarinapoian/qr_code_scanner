@@ -6,37 +6,38 @@ import '../common/results.dart';
 import '../common/version.dart';
 import 'bit_source.dart';
 
-abstract final class Mode {
-  static const int terminator = 0x0;
+enum Mode {
+  terminator(0x0),
+  numeric(0x1),
+  alphanumeric(0x2),
+  structuredAppend(0x3),
+  byte(0x4),
+  fnc1First(0x5),
+  eci(0x7),
+  kanji(0x8),
+  fnc1Second(0x9);
 
-  static const int numeric = 0x1;
+  const Mode(this.indicator);
 
-  static const int alphanumeric = 0x2;
+  final int indicator;
 
-  static const int structuredAppend = 0x3;
+  static Mode? fromIndicator(int indicator) {
+    for (final m in Mode.values) {
+      if (m.indicator == indicator) return m;
+    }
+    return null;
+  }
 
-  static const int byte = 0x4;
-
-  static const int fnc1First = 0x5;
-
-  static const int eci = 0x7;
-
-  static const int kanji = 0x8;
-
-  static const int fnc1Second = 0x9;
-
-  static int countBits(int mode, int group) {
-    switch (mode) {
-      case numeric:
-        return const [10, 12, 14][group];
-      case alphanumeric:
-        return const [9, 11, 13][group];
-      case byte:
-        return const [8, 16, 16][group];
-      case kanji:
-        return const [8, 10, 12][group];
+  int countBits(int versionGroup) {
+    switch (this) {
+      case Mode.numeric:
+        return const [10, 12, 14][versionGroup];
+      case Mode.alphanumeric:
+        return const [9, 11, 13][versionGroup];
+      case Mode.byte:
+        return const [8, 16, 16][versionGroup];
       default:
-        throw ArgumentError('mode $mode has no character count');
+        throw ArgumentError('mode $name has no character count in the MVP');
     }
   }
 }
@@ -54,14 +55,20 @@ class Message {
   final Uint8List bytes;
 }
 
-class ParseResult {
-  const ParseResult.success(Message this.message) : failure = null;
+sealed class ParseResult {
+  const ParseResult();
+}
 
-  const ParseResult.failure(ScanFailure this.failure) : message = null;
+final class ParseSuccess extends ParseResult {
+  const ParseSuccess(this.message);
 
-  final Message? message;
+  final Message message;
+}
 
-  final ScanFailure? failure;
+final class ParseFailure extends ParseResult {
+  const ParseFailure(this.failure);
+
+  final ScanFailure failure;
 }
 
 abstract final class BitstreamParser {
@@ -73,29 +80,33 @@ abstract final class BitstreamParser {
     Charset? eciCharset;
     var sawTerminator = false;
 
-    ParseResult fail(ScanFailure f) => ParseResult.failure(f);
+    ParseResult fail(ScanFailure f) => ParseFailure(f);
 
     while (src.available >= 4) {
-      final mode = src.read(4);
+      final indicator = src.read(4);
+      final mode = Mode.fromIndicator(indicator);
+      if (mode == null) {
+        return fail(MalformedData('unknown mode indicator $indicator'));
+      }
       switch (mode) {
         case Mode.terminator:
           sawTerminator = true;
         case Mode.numeric:
-          final r = _numeric(src, Mode.countBits(mode, group));
+          final r = _numeric(src, mode.countBits(group));
           if (r == null) {
             return fail(const MalformedData('bad numeric segment'));
           }
           text.write(r);
           bytes.add(ascii.encode(r));
         case Mode.alphanumeric:
-          final r = _alphanumeric(src, Mode.countBits(mode, group));
+          final r = _alphanumeric(src, mode.countBits(group));
           if (r == null) {
             return fail(const MalformedData('bad alphanumeric segment'));
           }
           text.write(r);
           bytes.add(ascii.encode(r));
         case Mode.byte:
-          final raw = _bytes(src, Mode.countBits(mode, group));
+          final raw = _bytes(src, mode.countBits(group));
           if (raw == null) return fail(const MalformedData('bad byte segment'));
           final s = decodeBytes(raw, eciCharset);
           if (s == null) {
@@ -118,15 +129,13 @@ abstract final class BitstreamParser {
           return fail(const UnsupportedMode('FNC1'));
         case Mode.structuredAppend:
           return fail(const UnsupportedMode('Structured Append'));
-        default:
-          return fail(MalformedData('unknown mode indicator $mode'));
       }
       if (sawTerminator) break;
     }
 
     final padding = _checkPadding(src);
     if (padding != null) return fail(padding);
-    return ParseResult.success(Message(text.toString(), bytes.toBytes()));
+    return ParseSuccess(Message(text.toString(), bytes.toBytes()));
   }
 
   static String? _numeric(BitSource src, int countBits) {

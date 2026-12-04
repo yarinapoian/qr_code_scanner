@@ -1,3 +1,5 @@
+/// Error-correction level. [formatBits] is the 2-bit value in the format
+/// information (ISO 18004 Table 12), which is not the declaration order.
 enum EcLevel {
   L(0x01),
   M(0x00),

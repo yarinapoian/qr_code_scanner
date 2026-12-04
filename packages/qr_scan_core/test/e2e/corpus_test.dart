@@ -4,7 +4,6 @@ library;
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:collection/collection.dart';
 import 'package:path/path.dart' as p;
 import 'package:qr_scan_core/qr_scan_core.dart';
 import 'package:test/test.dart';
@@ -13,6 +12,21 @@ import '../support/image_io.dart';
 
 const root = 'test/fixtures/corpus';
 const baselinePath = 'test/fixtures/corpus_baseline.json';
+const charsetPath = 'test/fixtures/corpus_charset_bytes.json';
+
+Map<String, String> loadCharsetBytes() {
+  final file = File(charsetPath);
+  if (!file.existsSync()) return const {};
+  return (jsonDecode(file.readAsStringSync()) as Map).cast<String, String>();
+}
+
+String hexOf(List<int> bytes) {
+  final out = <String>[];
+  for (final b in bytes) {
+    out.add(b.toRadixString(16).padLeft(2, '0'));
+  }
+  return out.join(' ');
+}
 
 class Outcome {
   int images = 0, read = 0, notRead = 0, charset = 0;
@@ -40,6 +54,7 @@ void main() {
           ? (jsonDecode(File(baselinePath).readAsStringSync()) as Map)
                 .cast<String, Object?>()
           : <String, Object?>{};
+      final charsetBytes = loadCharsetBytes();
       final results = <String, Outcome>{};
       for (final set in sets) {
         final o = results[set] = Outcome();
@@ -62,7 +77,8 @@ void main() {
             o.notRead++;
           } else if (codes.any((c) => c.text == expected)) {
             o.read++;
-          } else if (hasZxing && _sameBytesAsZxing(codes.first.bytes, f.path)) {
+          } else if (charsetBytes[p.relative(f.path, from: root)] ==
+              hexOf(codes.first.bytes)) {
             o.charset++;
           } else {
             o.wrong.add(
@@ -114,6 +130,3 @@ bool _isImage(File f) => const {
   '.jpeg',
   '.gif',
 }.contains(p.extension(f.path).toLowerCase());
-
-bool _sameBytesAsZxing(List<int> ours, String path) =>
-    zxingRead(path).any((z) => const ListEquality<int>().equals(z, ours));

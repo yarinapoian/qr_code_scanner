@@ -24,7 +24,7 @@ abstract final class CodewordPlacement {
         final y = upward ? n - 1 - k : k;
         for (var c = 0; c < 2; c++) {
           final x = right - c;
-          if (!function.get(x, y)) out.add(ModulePosition(x, y));
+          if (!function.isFunction(x, y)) out.add(ModulePosition(x, y));
         }
       }
       upward = !upward;
