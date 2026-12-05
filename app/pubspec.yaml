@@ -1,0 +1,23 @@
+name: qr_scan_app
+description: "QR scanner app on top of the qr_scan_core package."
+publish_to: 'none'
+version: 0.1.0+1
+
+environment:
+  sdk: ^3.13.5
+
+dependencies:
+  camera: ^0.12.2
+  flutter:
+    sdk: flutter
+  qr_scan_core:
+    path: ../packages/qr_scan_core
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
+  qr: ^4.0.1
+
+flutter:
+  uses-material-design: true
